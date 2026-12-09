@@ -81,7 +81,7 @@ const $=s=>document.querySelector(s);
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const uid=()=>Math.random().toString(36).slice(2,9);
 const KEY='wochenmenue1';
-let S={dishes:[],plan:[],done:{}},tab='week',ed=null,view=null,cdel=null;
+let S={dishes:[],plan:[],done:{}},tab='week',ed=null,view=null,cdel=null,pk=false;
 let U=null,authReady=false,loaded={d:0,s:0},unsubs=[],sent={},sentState='';
 const fail=e=>{console.error(e);toast('Online-Speichern hat nicht geklappt. Bist du verbunden und angemeldet?')};
 function save(){
@@ -110,8 +110,9 @@ function weekV(){
   const d=S.plan.map(dish).filter(Boolean),days=d.reduce((a,x)=>a+x.days,0);
   let h=`<h1>Diese Woche</h1><p class="sub">${d.length?`${d.length} Gerichte, reicht für ${days} Tage`:'Noch kein Plan für diese Woche.'}</p>`;
   if(!S.dishes.length)return h+emptyV();
-  h+=`<button class="btn" data-a="suggest">${d.length?'Neuen Vorschlag machen':'Wochenvorschlag erstellen'}</button>`;
-  d.forEach(x=>h+=row(x,`<button class="ic" data-a="swap" data-id="${x.id}" aria-label="Gericht tauschen">🔄</button>`));
+  h+=`<button class="btn" data-a="suggest">${d.length?'Neuen Vorschlag machen':'Wochenvorschlag erstellen'}</button><button class="btn sec" data-a="pick">＋ Gericht selbst hinzufügen</button>`;
+  if(d.length&&days<5&&S.dishes.length>d.length)h+=`<button class="btn sec" data-a="fill">Mit Vorschlägen auffüllen</button>`;
+  d.forEach(x=>h+=row(x,`<button class="ic" data-a="swap" data-id="${x.id}" aria-label="Gericht tauschen">🔄</button><button class="ic" data-a="unplan" data-id="${x.id}" aria-label="Aus der Woche entfernen">✕</button>`));
   return h}
 function dishV(){
   let h=`<h1>Gerichte</h1><p class="sub">${S.dishes.length} gespeichert</p>`;
@@ -147,8 +148,11 @@ function render(){
   $('#nav').innerHTML=[['week','📅','Woche'],['dishes','🍲','Gerichte'],['shop','🛒','Einkauf']].map(t=>`<button class="${tab===t[0]?'on':''}" data-a="tab" data-t="${t[0]}"><span>${t[1]}</span>${t[2]}</button>`).join('');
   if(!ed)sheet()}
 function sheet(){
-  const s=$('#sheet');s.hidden=!(ed||view);
-  s.innerHTML=ed?editV():view?viewV():''}
+  const s=$('#sheet');s.hidden=!(ed||view||pk);
+  s.innerHTML=ed?editV():view?viewV():pk?pickV():''}
+function pickV(){
+  const l=S.dishes.filter(x=>!S.plan.includes(x.id)).sort((a,b)=>(b.fav-a.fav)||a.name.localeCompare(b.name,'de'));
+  return `<div><button class="back" data-a="close">‹ Fertig</button><h1>Gericht hinzufügen</h1><p class="sub">Tippe ein Gericht an, um es zur Woche hinzuzufügen.</p>${l.length?l.map(x=>row(x,`<button class="ic" data-a="addplan" data-id="${x.id}" aria-label="Zur Woche hinzufügen">＋</button>`).replace('data-a="open"','data-a="addplan"')).join(''):'<div class="empty">Alle Gerichte sind schon in der Woche.</div>'}</div>`}
 function viewV(){
   const x=dish(view);if(!x)return'';
   return `<div><button class="back" data-a="close">‹ Zurück</button>${x.img?`<img class="big" src="${x.img}" alt="">`:''}<h1>${esc(x.name)}</h1>${meta(x)}
@@ -177,10 +181,10 @@ function pick(ex){
   const w=p.map(x=>x.fav?3:1);let r=Math.random()*w.reduce((a,b)=>a+b,0);
   for(let i=0;i<p.length;i++){r-=w[i];if(r<=0)return p[i].id}
   return p[p.length-1].id}
-function suggest(){
-  const o=[];let d=0;
+function suggest(keep){
+  const o=keep?S.plan.filter(dish):[];let d=o.reduce((a,id)=>a+dish(id).days,0);
   while(d<5){const id=pick(o);if(!id)break;o.push(id);d+=dish(id).days}
-  S.plan=o;S.done={};save();render()}
+  S.plan=o;if(!keep)S.done={};save();render()}
 function readImg(f){return new Promise(res=>{const r=new FileReader();r.onload=()=>{const i=new Image();i.onload=()=>{const s=Math.min(1,560/Math.max(i.width,i.height)),c=document.createElement('canvas');c.width=Math.round(i.width*s);c.height=Math.round(i.height*s);c.getContext('2d').drawImage(i,0,0,c.width,c.height);res(c.toDataURL('image/jpeg',.62))};i.onerror=()=>res(null);i.src=r.result};r.onerror=()=>res(null);r.readAsDataURL(f)})}
 const D=(name,em,days,min,veg,ing)=>({id:uid(),name,em,img:'',days,min,veg,fav:0,note:'',ing:ing.map(t=>({t,s:/Gemüse|Zwiebel|Paprika|Zucchini|Kartoffel/.test(t)?'Wochenmarkt':'Supermarkt'}))});
 function demo(){
@@ -192,9 +196,13 @@ document.addEventListener('click',e=>{
   const a=b.dataset.a,id=b.dataset.id;
   if(a==='tab'){tab=b.dataset.t;view=null;ed=null;render();scrollTo(0,0)}
   else if(a==='suggest')suggest();
+  else if(a==='fill')suggest(1);
+  else if(a==='pick'){pk=true;sheet()}
+  else if(a==='addplan'){if(!S.plan.includes(id)){S.plan.push(id);save();render();toast('Zur Woche hinzugefügt')}}
+  else if(a==='unplan'){S.plan=S.plan.filter(p=>p!==id);save();render()}
   else if(a==='swap'){const n=pick(S.plan);if(!n)return toast('Keine weiteren Gerichte zum Tauschen vorhanden.');S.plan[S.plan.indexOf(id)]=n;S.done={};save();render()}
   else if(a==='open'){view=id;cdel=null;sheet()}
-  else if(a==='close'){ed=null;view=null;cdel=null;sheet()}
+  else if(a==='close'){ed=null;view=null;cdel=null;pk=false;sheet()}
   else if(a==='new'){ed={isNew:1,id:uid(),name:'',img:'',ing:[{t:'',s:''},{t:'',s:''},{t:'',s:''}],days:1,min:'',veg:1,note:'',fav:0};sheet()}
   else if(a==='edit'){const x=dish(view);ed=JSON.parse(JSON.stringify(x));if(!ed.ing.length)ed.ing=[{t:'',s:''}];sheet()}
   else if(a==='veg'){sync();ed.veg=+b.dataset.v;sheet()}
@@ -229,7 +237,7 @@ onAuthStateChanged(auth,u=>{
   if(u){
     unsubs.push(onSnapshot(collection(db,'dishes'),sn=>{S.dishes=sn.docs.map(d=>d.data());sent={};S.dishes.forEach(x=>sent[x.id]=JSON.stringify(x));loaded.d=1;refresh()},fail));
     unsubs.push(onSnapshot(doc(db,'state','main'),sn=>{const v=sn.exists()?sn.data():{};S.plan=v.plan||[];S.done=v.done||{};S.extra=v.extra||[];sentState=JSON.stringify({plan:S.plan,done:S.done,extra:S.extra});loaded.s=1;refresh()},fail));
-  }else{S={dishes:[],plan:[],done:{},extra:[]};ed=null;view=null}
+  }else{S={dishes:[],plan:[],done:{},extra:[]};ed=null;view=null;pk=false}
   authReady=true;render();
 });
 render();
