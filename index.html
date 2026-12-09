@@ -63,14 +63,42 @@ ul.l{padding:0;margin:0 0 8px;list-style:none}ul.l li{padding:8px 0;border-botto
 <main id="app"></main>
 <nav id="nav"></nav>
 <div class="sheet" id="sheet" hidden></div>
-<script>
+<script type="module">
+import {initializeApp} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-app.js";
+import {getAuth,onAuthStateChanged,signInWithEmailAndPassword,signOut} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-auth.js";
+import {initializeFirestore,collection,doc,setDoc,deleteDoc,onSnapshot} from "https://www.gstatic.com/firebasejs/11.10.0/firebase-firestore.js";
+const fbApp=initializeApp({
+  apiKey: "AIzaSyAnE8jJMNJ8ea66qpZDZhYkTaXPiHddwEA",
+  authDomain: "wochenmenue-1212.firebaseapp.com",
+  projectId: "wochenmenue-1212",
+  storageBucket: "wochenmenue-1212.firebasestorage.app",
+  messagingSenderId: "256918168112",
+  appId: "1:256918168112:web:9cbb52b0e18f52eea043f5"
+});
+const auth=getAuth(fbApp);
+const db=initializeFirestore(fbApp,{experimentalAutoDetectLongPolling:true});
 const $=s=>document.querySelector(s);
 const esc=s=>String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const uid=()=>Math.random().toString(36).slice(2,9);
 const KEY='wochenmenue1';
 let S={dishes:[],plan:[],done:{}},tab='week',ed=null,view=null,cdel=null;
-try{const r=localStorage.getItem(KEY);if(r)S=Object.assign(S,JSON.parse(r))}catch(e){}
-function save(){try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){toast('Speichern nicht möglich. Der Speicher ist voll oder gesperrt.')}}
+let U=null,authReady=false,loaded={d:0,s:0},unsubs=[],sent={},sentState='';
+const fail=e=>{console.error(e);toast('Online-Speichern hat nicht geklappt. Bist du verbunden und angemeldet?')};
+function save(){
+  if(!U)return;
+  const ids=new Set();
+  S.dishes.forEach(x=>{ids.add(x.id);const j=JSON.stringify(x);if(sent[x.id]!==j){sent[x.id]=j;setDoc(doc(db,'dishes',x.id),JSON.parse(j)).catch(fail)}});
+  Object.keys(sent).forEach(id=>{if(!ids.has(id)){delete sent[id];deleteDoc(doc(db,'dishes',id)).catch(fail)}});
+  const st={plan:S.plan,done:S.done,extra:S.extra||[]},j=JSON.stringify(st);
+  if(j!==sentState){sentState=j;setDoc(doc(db,'state','main'),JSON.parse(j)).catch(fail)}
+}
+function refresh(){const a=document.activeElement;if(U&&loaded.d&&loaded.s&&a&&a.closest&&a.closest('#app')&&/^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName))return;render()}
+const loginV=()=>`<h1>Wochenmenü</h1><p class="sub">Bitte melde dich an.</p><label>E-Mail</label><input id="le" type="email" autocomplete="username" autocapitalize="none" autocorrect="off"><label>Passwort</label><input id="lp" type="password" autocomplete="current-password"><div style="height:16px"></div><button class="btn" data-a="login">Anmelden</button>`;
+async function doLogin(){
+  const e=$('#le').value.trim(),p=$('#lp').value;
+  if(!e||!p)return toast('Bitte E-Mail und Passwort eingeben.');
+  try{await signInWithEmailAndPassword(auth,e,p)}catch(err){const c=err.code||'';toast(c.includes('network')?'Keine Verbindung.':c.includes('too-many')?'Zu viele Versuche. Bitte warte kurz.':'E-Mail oder Passwort falsch.')}
+}
 function toast(t){const e=document.createElement('div');e.className='toast';e.textContent=t;document.body.appendChild(e);setTimeout(()=>e.remove(),2400)}
 const dish=id=>S.dishes.find(x=>x.id===id);
 const thumb=x=>x.img?`<img class="th" src="${x.img}" alt="">`:`<div class="th">${x.em||'🍽️'}</div>`;
@@ -111,9 +139,13 @@ function shopV(){
   ks.forEach(k=>{h+=`<div class="st">${esc(k)}</div>`;CATS.forEach(c=>{const L=m[k].filter(i=>catOf(i)===c[0]);if(!L.length)return;h+=`<div class="ct">${c[1]} ${c[0]}</div>`;L.forEach(i=>h+=`<div class="ci"><button class="chk ${S.done[i.k]?'on':''}" data-a="chk" data-k="${i.k}"><i>${S.done[i.k]?'✓':''}</i><span class="t">${esc(i.t)}<small>${esc(i.d)}</small></span></button>${i.x?`<button class="ic" data-a="xdel" data-id="${i.x}" aria-label="Produkt entfernen">✕</button>`:''}</div>`)})});
   return h+`<div style="height:16px"></div><button class="btn sec" data-a="reset">Abhaken zurücksetzen</button>${(S.extra||[]).length?`<button class="btn sec" data-a="xclear">Abgehakte eigene Produkte entfernen</button>`:''}`}
 function render(){
-  $('#app').innerHTML=tab==='week'?weekV():tab==='dishes'?dishV():shopV();
+  const nav=$('#nav');
+  if(!authReady){$('#app').innerHTML='<p class="sub">Lädt …</p>';nav.innerHTML='';return}
+  if(!U){$('#app').innerHTML=loginV();nav.innerHTML='';sheet();return}
+  if(!loaded.d||!loaded.s){$('#app').innerHTML='<p class="sub">Daten werden geladen …</p>';nav.innerHTML='';return}
+  $('#app').innerHTML=(tab==='week'?weekV():tab==='dishes'?dishV():shopV())+`<div class="meta" style="justify-content:center;margin-top:28px">${esc(U.email)}<button data-a="logout" style="color:var(--ac);text-decoration:underline;padding:6px">Abmelden</button></div>`;
   $('#nav').innerHTML=[['week','📅','Woche'],['dishes','🍲','Gerichte'],['shop','🛒','Einkauf']].map(t=>`<button class="${tab===t[0]?'on':''}" data-a="tab" data-t="${t[0]}"><span>${t[1]}</span>${t[2]}</button>`).join('');
-  sheet()}
+  if(!ed)sheet()}
 function sheet(){
   const s=$('#sheet');s.hidden=!(ed||view);
   s.innerHTML=ed?editV():view?viewV():''}
@@ -149,7 +181,7 @@ function suggest(){
   const o=[];let d=0;
   while(d<5){const id=pick(o);if(!id)break;o.push(id);d+=dish(id).days}
   S.plan=o;S.done={};save();render()}
-function readImg(f){return new Promise(res=>{const r=new FileReader();r.onload=()=>{const i=new Image();i.onload=()=>{const s=Math.min(1,720/Math.max(i.width,i.height)),c=document.createElement('canvas');c.width=Math.round(i.width*s);c.height=Math.round(i.height*s);c.getContext('2d').drawImage(i,0,0,c.width,c.height);res(c.toDataURL('image/jpeg',.72))};i.onerror=()=>res(null);i.src=r.result};r.onerror=()=>res(null);r.readAsDataURL(f)})}
+function readImg(f){return new Promise(res=>{const r=new FileReader();r.onload=()=>{const i=new Image();i.onload=()=>{const s=Math.min(1,560/Math.max(i.width,i.height)),c=document.createElement('canvas');c.width=Math.round(i.width*s);c.height=Math.round(i.height*s);c.getContext('2d').drawImage(i,0,0,c.width,c.height);res(c.toDataURL('image/jpeg',.62))};i.onerror=()=>res(null);i.src=r.result};r.onerror=()=>res(null);r.readAsDataURL(f)})}
 const D=(name,em,days,min,veg,ing)=>({id:uid(),name,em,img:'',days,min,veg,fav:0,note:'',ing:ing.map(t=>({t,s:/Gemüse|Zwiebel|Paprika|Zucchini|Kartoffel/.test(t)?'Wochenmarkt':'Supermarkt'}))});
 function demo(){
   S.dishes.push(D('Spaghetti Bolognese','🍝',2,30,0,['500 g Spaghetti','500 g Hackfleisch','1 Dose Tomaten','2 Zwiebeln']),D('Gemüsepfanne mit Reis','🥘',1,25,1,['250 g Reis','2 Paprika','1 Zucchini','1 Zwiebel']),D('Ofenkartoffeln mit Quark','🥔',1,35,1,['1 kg Kartoffeln','500 g Quark','1 Bund Schnittlauch']),D('Chili con Carne','🌶️',3,40,0,['500 g Hackfleisch','1 Dose Mais','2 Dosen Kidneybohnen','2 Paprika']),D('Tomatensuppe','🍅',2,20,1,['2 Dosen Tomaten','1 Zwiebel','200 ml Sahne']),D('Wraps mit Hähnchen','🌯',1,20,0,['4 Wraps','400 g Hähnchenbrust','1 Salat']));
@@ -171,7 +203,7 @@ document.addEventListener('click',e=>{
   else if(a==='rm'){sync();ed.ing.splice(+b.dataset.i,1);if(!ed.ing.length)ed.ing=[{t:'',s:''}];sheet()}
   else if(a==='save'){
     sync();if(!ed.name.trim())return toast('Bitte gib dem Gericht einen Namen.');
-    const x={id:ed.id,name:ed.name.trim(),img:ed.img||'',em:ed.em,veg:ed.veg,fav:ed.fav,note:ed.note.trim(),days:Math.max(1,parseInt(ed.days)||1),min:Math.max(0,parseInt(ed.min)||0),ing:ed.ing.map(g=>({t:g.t.trim(),s:g.s.trim(),c:g.c||''})).filter(g=>g.t)};
+    const x={id:ed.id,name:ed.name.trim(),img:ed.img||'',em:ed.em||'',veg:ed.veg,fav:ed.fav,note:ed.note.trim(),days:Math.max(1,parseInt(ed.days)||1),min:Math.max(0,parseInt(ed.min)||0),ing:ed.ing.map(g=>({t:g.t.trim(),s:g.s.trim(),c:g.c||''})).filter(g=>g.t)};
     const i=S.dishes.findIndex(d=>d.id===x.id);if(i<0)S.dishes.push(x);else S.dishes[i]=x;
     save();view=ed.isNew?null:x.id;ed=null;render()}
   else if(a==='del'){if(cdel!==view){cdel=view;sheet();return}
@@ -183,13 +215,23 @@ document.addEventListener('click',e=>{
   else if(a==='xdel'){S.extra=(S.extra||[]).filter(e=>e.id!==id);delete S.done['x_'+id];save();render()}
   else if(a==='xclear'){S.extra=(S.extra||[]).filter(e=>!S.done['x_'+e.id]);save();render()}
   else if(a==='demo')demo();
+  else if(a==='login')doLogin();
+  else if(a==='logout')signOut(auth);
 });
-document.addEventListener('keydown',e=>{if(e.key==='Enter'&&e.target.id==='xt'){const b=$('[data-a="xadd"]');if(b)b.click()}});
+document.addEventListener('keydown',e=>{if(e.key==='Enter'&&(e.target.id==='lp'||e.target.id==='le'))doLogin();if(e.key==='Enter'&&e.target.id==='xt'){const b=$('[data-a="xadd"]');if(b)b.click()}});
 document.addEventListener('change',async e=>{
   if(e.target.id!=='f'||!e.target.files[0])return;
   const img=await readImg(e.target.files[0]);
   if(!img)return toast('Das Foto konnte nicht gelesen werden.');
   sync();ed.img=img;sheet()});
+onAuthStateChanged(auth,u=>{
+  U=u;unsubs.forEach(f=>f());unsubs=[];loaded={d:0,s:0};sent={};sentState='';
+  if(u){
+    unsubs.push(onSnapshot(collection(db,'dishes'),sn=>{S.dishes=sn.docs.map(d=>d.data());sent={};S.dishes.forEach(x=>sent[x.id]=JSON.stringify(x));loaded.d=1;refresh()},fail));
+    unsubs.push(onSnapshot(doc(db,'state','main'),sn=>{const v=sn.exists()?sn.data():{};S.plan=v.plan||[];S.done=v.done||{};S.extra=v.extra||[];sentState=JSON.stringify({plan:S.plan,done:S.done,extra:S.extra});loaded.s=1;refresh()},fail));
+  }else{S={dishes:[],plan:[],done:{},extra:[]};ed=null;view=null}
+  authReady=true;render();
+});
 render();
 </script>
 </body>
