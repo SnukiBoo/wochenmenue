@@ -1,0 +1,15 @@
+{
+  "name": "Wochenmenü",
+  "short_name": "Wochenmenü",
+  "description": "Essensplaner mit Rezepten und Einkaufsliste",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f1f4ec",
+  "theme_color": "#2f6b4f",
+  "lang": "de",
+  "icons": [
+    {"src": "icon-180.png", "sizes": "180x180", "type": "image/png"},
+    {"src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"}
+  ]
+}
